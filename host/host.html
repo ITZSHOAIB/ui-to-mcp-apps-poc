@@ -1,0 +1,118 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Test host (stands in for Claude)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; background: #F5F4ED; color: #141413; }
+  body.dark { background: #262624; color: #FAF9F5; }
+  .msg { max-width: 640px; margin-bottom: 12px; font-size: 14px; }
+  .bubble { background: rgba(0,0,0,.06); padding: 8px 12px; border-radius: 10px; display: inline-block; }
+  iframe { border: 0; width: 640px; display: block; background: transparent; }
+  #panel { margin-top: 16px; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; max-width: 640px; opacity: .8 }
+</style>
+</head>
+<body>
+<div class="msg"><span class="bubble">User: show me product p1</span></div>
+<div class="msg">Claude calls <code>show_product</code>:</div>
+<div id="slot"></div>
+<div id="panel"></div>
+<script>
+const MCP = "/mcp";
+const state = { tools: [], modelTools: [], modelContext: null, messages: [], calls: [], blocked: [], sizes: [] };
+window.__host = state;
+let rpcId = 1;
+async function rpc(method, params) {
+  const r = await fetch(MCP, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method, params }) });
+  const j = await r.json();
+  if (j.error) throw j.error;
+  return j.result;
+}
+const light = {
+  "--color-background-primary": "#FFFFFF", "--color-background-secondary": "#F5F4ED",
+  "--color-text-primary": "#141413", "--color-text-secondary": "#3D3D3A",
+  "--color-border-primary": "rgba(31,30,29,.4)", "--color-background-inverse": "#141413",
+  "--color-text-inverse": "#FFFFFF", "--border-radius-md": "8px", "--font-sans": "system-ui, sans-serif" };
+const dark = { ...light,
+  "--color-background-primary": "#30302E", "--color-background-secondary": "#262624",
+  "--color-text-primary": "#FAF9F5", "--color-text-secondary": "#C2C0B6",
+  "--color-border-primary": "rgba(222,220,209,.4)", "--color-background-inverse": "#FAF9F5",
+  "--color-text-inverse": "#141413" };
+function log() {
+  document.getElementById("panel").textContent =
+    "model-visible tools: " + state.modelTools.join(", ") +
+    "\nview -> server tool calls: " + JSON.stringify(state.calls) +
+    "\nblocked calls: " + JSON.stringify(state.blocked) +
+    "\nmodel context: " + JSON.stringify(state.modelContext) +
+    "\nchat messages from view (would need user approval): " + JSON.stringify(state.messages);
+}
+
+(async () => {
+  await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: { extensions: { "io.modelcontextprotocol/ui": {} } }, clientInfo: { name: "test-host", version: "0" } });
+  const { tools } = await rpc("tools/list");
+  state.tools = tools;
+  // the model only sees tools whose visibility includes "model"
+  state.modelTools = tools.filter(t => (t._meta?.ui?.visibility ?? ["model", "app"]).includes("model")).map(t => t.name);
+
+  // "the model" calls the tool
+  const tool = tools.find(t => t.name === "show_product");
+  const args = { productId: "p1" };
+  const result = await rpc("tools/call", { name: tool.name, arguments: args });
+  state.toolResultText = result.content?.[0]?.text; // what the model reads
+
+  // fetch the ui:// resource and render it in a sandboxed iframe with a strict CSP
+  const { contents: [res] } = await rpc("resources/read", { uri: tool._meta.ui.resourceUri });
+  const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'";
+  const html = res.text.replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="${csp}">`);
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts"); // no allow-same-origin: opaque origin, no host cookies/DOM
+  frame.srcdoc = html;
+  frame.style.height = "60px";
+  document.getElementById("slot").appendChild(frame);
+
+  const send = (msg) => frame.contentWindow.postMessage(msg, "*");
+  window.__setTheme = (t) => {
+    document.body.classList.toggle("dark", t === "dark");
+    send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: t, styles: { variables: t === "dark" ? dark : light } } });
+  };
+
+  window.addEventListener("message", async (e) => {
+    if (e.source !== frame.contentWindow) return;
+    const m = e.data;
+    if (!m || m.jsonrpc !== "2.0" || !m.method) return;
+    const reply = (result) => send({ jsonrpc: "2.0", id: m.id, result });
+    const fail = (message) => send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message } });
+    switch (m.method) {
+      case "ui/initialize":
+        return reply({ protocolVersion: "2026-01-26", hostInfo: { name: "test-host", version: "0" }, hostCapabilities: {},
+          hostContext: { theme: "light", styles: { variables: light }, displayMode: "inline", availableDisplayModes: ["inline"],
+            containerDimensions: { width: 640, maxHeight: 600 }, toolInfo: { tool: { name: tool.name } } } });
+      case "ui/notifications/initialized":
+        send({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: args } });
+        send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result });
+        return;
+      case "tools/call": {
+        const t = state.tools.find(x => x.name === m.params.name);
+        // spec: host MUST reject app calls to tools whose visibility lacks "app"
+        if (!t || !(t._meta?.ui?.visibility ?? ["model", "app"]).includes("app")) { state.blocked.push(m.params.name); log(); return fail("not callable by app"); }
+        state.calls.push(m.params);
+        const r = await rpc("tools/call", m.params);
+        log();
+        return reply(r);
+      }
+      case "ui/update-model-context":
+        state.modelContext = m.params; log(); return reply({});
+      case "ui/message":
+        state.messages.push(m.params); log(); return reply({});
+      case "ui/notifications/size-changed":
+        state.sizes.push(m.params.height);
+        frame.style.height = Math.min(m.params.height, 600) + "px"; return;
+    }
+  });
+  log();
+  state.ready = true;
+})();
+</script>
+</body>
+</html>

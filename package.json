@@ -1,0 +1,16 @@
+{
+  "name": "ui-to-mcp-apps-poc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node packages/ui-to-mcp-apps/src/build.mjs example/apps/product-card.app.tsx example/dist/product-card.html",
+    "start": "tsx example/server.ts",
+    "tunnel": "npx -y cloudflared tunnel --url http://localhost:3001"
+  },
+  "dependencies": {
+    "esbuild": "^0.25.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "tsx": "^4.19.0"
+  }
+}
