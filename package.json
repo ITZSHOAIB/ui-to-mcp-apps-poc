@@ -2,15 +2,27 @@
   "name": "ui-to-mcp-apps-poc",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "build": "node packages/ui-to-mcp-apps/src/build.mjs example/apps/product-card.app.tsx example/dist/product-card.html",
-    "start": "tsx example/server.ts",
-    "tunnel": "npx -y cloudflared tunnel --url http://localhost:3001"
+    "build": "vite build",
+    "start": "tsx example/server.ts"
   },
   "dependencies": {
-    "esbuild": "^0.25.0",
+    "@modelcontextprotocol/client": "2.0.0",
+    "@modelcontextprotocol/express": "2.0.0",
+    "@modelcontextprotocol/ext-apps": "^2.1.0",
+    "@modelcontextprotocol/node": "2.0.0",
+    "@modelcontextprotocol/server": "2.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "tsx": "^4.19.0"
+    "tsx": "^4.19.0",
+    "vite": "^6.0.0",
+    "vite-plugin-singlefile": "^2.3.0",
+    "zod": "^4.2.0"
   }
 }
